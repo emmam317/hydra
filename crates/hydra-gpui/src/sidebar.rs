@@ -24,6 +24,7 @@ mod filter_menu;
 use crate::assets::icon;
 use crate::components::download_icon::DownloadIcon;
 use crate::components::focus::{FocusNext, FocusPrevious};
+use crate::components::magnet::{self, magnetic};
 use crate::components::menu_surface::{self, Row};
 use crate::custom_theme::{apply, slot};
 use crate::data::{self, Shared, SidebarFilters, SidebarRow};
@@ -384,8 +385,6 @@ impl Sidebar {
         &self,
         index: usize,
         row: &SidebarRow,
-        width: f32,
-        offset: f32,
         fx: favorite_motion::Fx,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -516,11 +515,9 @@ impl Sidebar {
         div()
             .id(("sidebar-row", index))
             .group(group.clone())
-            .absolute()
-            .left_0()
-            .top(px(index as f32 * ROW_PITCH - offset + fx.dy))
-            .w(px(width))
-            .h(px(ROW_HEIGHT))
+            // (the magnetic box around it has the row's place and size)
+            .relative()
+            .size_full()
             .rounded(px(4.))
             .bg(base_bg)
             // the gliding row's shadow over the rows it passes
@@ -992,7 +989,17 @@ impl Sidebar {
             .map(|i| {
                 let row = self.rows[i].clone();
                 let fx = self.favorite_motion.fx(&row, i, now);
-                self.row(i, &row, list_width - 16.0, offset, fx, cx)
+                let top = i as f32 * ROW_PITCH - offset + fx.dy;
+                // a row a favorite moves is drawn as its motion says
+                let still = !fx.active;
+                let id = format!("magnet-row-{}", row.id);
+                let body = self.row(i, &row, fx, cx);
+                magnetic(id, body, 4.0, still, window, cx)
+                    .absolute()
+                    .left_0()
+                    .top(px(top))
+                    .w(px(list_width - 16.0))
+                    .h(px(ROW_HEIGHT))
             })
             .collect();
 
@@ -1091,7 +1098,8 @@ impl Sidebar {
                     apply::BoxProps::ROW,
                 )
             })
-            .child(
+            .child(magnetic(
+                "magnet-profile",
                 div()
                     .id("profile")
                     .relative()
@@ -1266,7 +1274,11 @@ impl Sidebar {
                                 ))),
                         )
                     }),
-            );
+                4.0,
+                !menu_open,
+                window,
+                cx,
+            ));
         let profile_menu_layer = (self.menu_alive && signed_in)
             .then(|| self.profile_menu(menu_t, window, cx))
             .flatten();
@@ -1324,44 +1336,73 @@ impl Sidebar {
             .flex_col()
             .gap(px(4.))
             .pb(px(8.))
-            .child(entry(
-                "home",
-                glyph_el("home", RouteName::Home),
-                tr("sidebar.home"),
-                "/",
-                RouteName::Home,
-                0.0,
+            .child(magnetic(
+                "magnet-home",
+                entry(
+                    "home",
+                    glyph_el("home", RouteName::Home),
+                    tr("sidebar.home"),
+                    "/",
+                    RouteName::Home,
+                    0.0,
+                    cx,
+                ),
+                4.0,
+                true,
+                window,
                 cx,
             ))
-            .child(entry(
-                "catalogue",
-                glyph_el("apps", RouteName::Catalogue),
-                tr("sidebar.catalogue"),
-                "/catalogue",
-                RouteName::Catalogue,
-                0.0,
+            .child(magnetic(
+                "magnet-catalogue",
+                entry(
+                    "catalogue",
+                    glyph_el("apps", RouteName::Catalogue),
+                    tr("sidebar.catalogue"),
+                    "/catalogue",
+                    RouteName::Catalogue,
+                    0.0,
+                    cx,
+                ),
+                4.0,
+                true,
+                window,
                 cx,
             ))
-            .child(entry(
-                "library",
-                glyph_el("book", RouteName::Library),
-                tr("sidebar.library"),
-                "/library",
-                RouteName::Library,
-                0.0,
+            .child(magnetic(
+                "magnet-library",
+                entry(
+                    "library",
+                    glyph_el("book", RouteName::Library),
+                    tr("sidebar.library"),
+                    "/library",
+                    RouteName::Library,
+                    0.0,
+                    cx,
+                ),
+                4.0,
+                true,
+                window,
                 cx,
             ))
-            .child(entry(
-                "downloads",
-                download_glyph,
-                tr("sidebar.downloads"),
-                "/downloads",
-                RouteName::Downloads,
-                flash,
+            .child(magnetic(
+                "magnet-downloads",
+                entry(
+                    "downloads",
+                    download_glyph,
+                    tr("sidebar.downloads"),
+                    "/downloads",
+                    RouteName::Downloads,
+                    flash,
+                    cx,
+                ),
+                4.0,
+                true,
+                window,
                 cx,
             ))
             .when(self.leaderboards, |d| {
-                d.child(
+                d.child(magnetic(
+                    "magnet-leaderboards",
                     entry(
                         "leaderboards",
                         glyph_el("leaderboards", RouteName::Leaderboards),
@@ -1379,15 +1420,26 @@ impl Sidebar {
                             });
                         }
                     }),
-                )
+                    4.0,
+                    true,
+                    window,
+                    cx,
+                ))
             })
-            .child(entry(
-                "settings",
-                glyph_el("gear", RouteName::Settings),
-                tr("sidebar.settings"),
-                "/settings",
-                RouteName::Settings,
-                0.0,
+            .child(magnetic(
+                "magnet-settings",
+                entry(
+                    "settings",
+                    glyph_el("gear", RouteName::Settings),
+                    tr("sidebar.settings"),
+                    "/settings",
+                    RouteName::Settings,
+                    0.0,
+                    cx,
+                ),
+                4.0,
+                true,
+                window,
                 cx,
             ))
             // the Decky plugin (Linux, with ~/homebrew)
@@ -1504,6 +1556,13 @@ impl Sidebar {
                 )
             });
 
+        // the field rests while it has the keyboard: typed text stays level
+        let typing = gpui::Focusable::focus_handle(self.filter.read(cx), cx).is_focused(window);
+        let filter_field = magnetic("magnet-filter", filter_field, 8.0, !typing, window, cx)
+            .flex_1()
+            .min_w_0()
+            .when(narrow, |d| d.flex_none().w_full());
+
         let playable = self.filters.playable_only;
         let playable_button = div()
             .when(narrow, |d| d.flex_1().flex().justify_center())
@@ -1514,22 +1573,29 @@ impl Sidebar {
                     this.toggle_playable(cx);
                 }),
             )
-            .child(icon_toggle(
-                "playable",
-                if playable {
-                    "check-circle-fill"
-                } else {
-                    "check-circle"
-                },
-                playable,
-                None,
-                {
-                    let this = cx.entity().downgrade();
-                    move |_, cx| {
-                        crate::services::analytics::typed("sidebar_playable");
-                        let _ = this.update(cx, |this, cx| this.toggle_playable(cx));
-                    }
-                },
+            .child(magnetic(
+                "magnet-playable",
+                icon_toggle(
+                    "playable",
+                    if playable {
+                        "check-circle-fill"
+                    } else {
+                        "check-circle"
+                    },
+                    playable,
+                    None,
+                    {
+                        let this = cx.entity().downgrade();
+                        move |_, cx| {
+                            crate::services::analytics::typed("sidebar_playable");
+                            let _ = this.update(cx, |this, cx| this.toggle_playable(cx));
+                        }
+                    },
+                ),
+                4.0,
+                true,
+                window,
+                cx,
             ));
         let filter_button = {
             let anchor = self.filter_anchor.clone();
@@ -1544,18 +1610,26 @@ impl Sidebar {
                         this.toggle_filter_menu(window, cx);
                     }),
                 )
-                .child(icon_toggle(
-                    "sidebar-filters",
-                    "sliders",
-                    self.filter_menu.is_some(),
-                    Some(&self.filter_nav.trigger),
-                    {
-                        let this = cx.entity().downgrade();
-                        move |window, cx| {
-                            crate::services::analytics::typed("sidebar_filters");
-                            let _ = this.update(cx, |this, cx| this.toggle_filter_menu(window, cx));
-                        }
-                    },
+                .child(magnetic(
+                    "magnet-filters",
+                    icon_toggle(
+                        "sidebar-filters",
+                        "sliders",
+                        self.filter_menu.is_some(),
+                        Some(&self.filter_nav.trigger),
+                        {
+                            let this = cx.entity().downgrade();
+                            move |window, cx| {
+                                crate::services::analytics::typed("sidebar_filters");
+                                let _ =
+                                    this.update(cx, |this, cx| this.toggle_filter_menu(window, cx));
+                            }
+                        },
+                    ),
+                    4.0,
+                    true,
+                    window,
+                    cx,
                 ))
                 .child(
                     gpui::canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {})
@@ -1595,7 +1669,8 @@ impl Sidebar {
             .min_h_0()
             // margin-right: -16px (the list runs under the sidebar padding)
             .mr(px(-16.))
-            .overflow_hidden()
+            // (the rows clip themselves, below)
+            .when(self.loading, |d| d.overflow_hidden())
             // div.sidebar__game-list-scroll
             .map(|d| apply::surface(d, slot::SIDEBAR_GAME_LIST, 0.))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
@@ -1628,7 +1703,26 @@ impl Sidebar {
                     )
                 },
             )
-            .children(rows)
+            // the rows clip at the list's top and foot, with room beside them
+            // for a lifted one
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-magnet::SPILL))
+                    .right(px(-magnet::SPILL))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(magnet::SPILL))
+                            .right(px(magnet::SPILL))
+                            .children(rows),
+                    ),
+            )
             // .sidebar__game-list--scrolled: inset 0 6px 6px -4px rgba(0,0,0,.5)
             .when(shadow > 0.0, |d| {
                 d.child(div().absolute().top_0().left_0().w_full().h(px(6.)).bg(

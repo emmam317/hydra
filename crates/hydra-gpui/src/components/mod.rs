@@ -24,6 +24,7 @@ pub mod inline_edit;
 pub(crate) mod input_viewport;
 pub mod leaderboard_notification;
 pub mod like_burst;
+pub mod magnet;
 pub mod menu_keys;
 pub mod menu_surface;
 pub mod modal;
