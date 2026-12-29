@@ -1600,8 +1600,8 @@ impl Render for Shell {
                             .top_0()
                             .bottom_0()
                             .left_0()
-                            // out, it reaches a little past the sidebar's edge,
-                            // where a lifted item leans over the page
+                            // out, it reaches a little past the sidebar's edge:
+                            // a pointer that drifts over keeps it out
                             .w(px(if sidebar_out > 0.0 {
                                 (sidebar_width * sidebar_out + SIDEBAR_GRACE_WIDTH)
                                     .max(SIDEBAR_REVEAL_WIDTH)

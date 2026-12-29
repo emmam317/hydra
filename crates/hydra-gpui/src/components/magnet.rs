@@ -48,8 +48,11 @@ const LIGHT_ALPHA: f32 = 0.10;
 const FULL_WIDTH: f32 = 160.0;
 const MIN_STRENGTH: f32 = 0.12;
 
-/// The furthest an item reaches past its resting box, px: what clips the
-/// items has to leave this much room.
+/// How far past its resting right edge a lifted row may reach, px: short of
+/// the game list's scrollbar.
+const RIGHT_ROOM: f32 = 3.0;
+
+/// The room what clips the items leaves around them (for their shadows), px.
 pub const SPILL: f32 = 44.0;
 
 /// Pointer positions are rounded to this fraction of the item.
@@ -63,7 +66,8 @@ struct Magnet {
     /// The pointer in the item, -0.5 to 0.5 on each axis (None: elsewhere).
     pointer: Option<(f32, f32)>,
     enabled: bool,
-    strength: f32,
+    /// The resting box's width, px (0 until the pointer first enters).
+    width: f32,
     lift: Tween,
     x: Tween,
     y: Tween,
@@ -85,6 +89,23 @@ impl Magnet {
             }
         }
     }
+}
+
+fn strength(width: f32) -> f32 {
+    (width / FULL_WIDTH).clamp(MIN_STRENGTH, 1.0)
+}
+
+/// How much narrower a fully lifted row is laid out, px, so that the slide
+/// and the growth keep its right edge in the sidebar wherever the pointer is.
+fn narrowing(width: f32) -> f32 {
+    if width < FULL_WIDTH {
+        return 0.0;
+    }
+    let scale = PERSPECTIVE / (PERSPECTIVE - BASE_Z);
+    let slide = (BASE_X + POINTER_X / 2.0) * scale;
+    // the row grows around its center, half of it to the right
+    let fits = (width + RIGHT_ROOM - slide) / ((1.0 + scale) / 2.0);
+    (width - fits).max(0.0)
 }
 
 /// The lean around the vertical axis, in degrees.
@@ -132,13 +153,13 @@ pub fn magnetic(
     let state = window.use_keyed_state(ElementId::Name(id.clone()), cx, |_, _| Magnet {
         pointer: None,
         enabled,
-        strength: 1.0,
+        width: 0.0,
         lift: Tween::new(0.0, DURATION_MS, magnetic_ease),
         x: Tween::new(0.0, DURATION_MS, magnetic_ease),
         y: Tween::new(0.0, DURATION_MS, magnetic_ease),
     });
     let now = Instant::now();
-    let (lift, x, y, strength, running) = state.update(cx, |m, _| {
+    let (lift, x, y, width, running) = state.update(cx, |m, _| {
         if m.enabled != enabled {
             m.enabled = enabled;
             m.retarget();
@@ -147,7 +168,7 @@ pub fn magnetic(
             m.lift.value(now),
             m.x.value(now),
             m.y.value(now),
-            m.strength,
+            m.width,
             m.lift.running(now) || m.x.running(now) || m.y.running(now),
         )
     });
@@ -155,12 +176,14 @@ pub fn magnetic(
         window.request_animation_frame();
         crate::shell::animating();
     }
+    let strength = strength(width);
     let raised = lift > 0.001 || x != 0.0 || y != 0.0;
     let lean = rotate_y(lift, x);
     let light = LIGHT_ALPHA * lift * (lean.abs() / -(BASE_ROTATE_Y * 2.0)).min(1.0);
     div()
         .id(ElementId::Name(format!("{id}-sensor").into()))
         .relative()
+        .when(raised, |d| d.pr(px(narrowing(width) * lift)))
         .on_hover_region(
             |pointer, bounds| {
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -174,13 +197,13 @@ pub fn magnetic(
                 Some((
                     along(f32::from(pointer.x - bounds.origin.x), w),
                     along(f32::from(pointer.y - bounds.origin.y), h),
-                    (w / FULL_WIDTH).clamp(MIN_STRENGTH, 1.0),
+                    w,
                 ))
             },
             move |at: &Option<(f32, f32, f32)>, _, cx| {
                 state.update(cx, |m, cx| {
-                    if let Some((_, _, strength)) = at {
-                        m.strength = *strength;
+                    if let Some((_, _, width)) = at {
+                        m.width = *width;
                     }
                     m.pointer = at.map(|(x, y, _)| (x, y));
                     m.retarget();
