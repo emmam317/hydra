@@ -93,8 +93,9 @@ pub struct Shell {
     sidebar_hide_at: Option<Instant>,
 }
 
-/// The strip along the window's left edge that reveals the sidebar, px.
-const SIDEBAR_REVEAL_WIDTH: f32 = 10.0;
+/// The strip along the window's left edge that reveals the sidebar, px: wide
+/// enough to stop in when another monitor continues past that edge.
+const SIDEBAR_REVEAL_WIDTH: f32 = 48.0;
 const SIDEBAR_SLIDE_MS: f32 = 180.0;
 /// The pause before it hides, so a pointer that slips off for a moment
 /// doesn't close it.
@@ -1599,7 +1600,8 @@ impl Render for Shell {
                             .left_0()
                             .w(px((sidebar_width * sidebar_out).max(SIDEBAR_REVEAL_WIDTH)))
                             .overflow_hidden()
-                            .occlude()
+                            // hidden, the strip lets clicks through to the page
+                            .when(sidebar_out > 0.0, |d| d.occlude())
                             .on_hover(cx.listener(|this: &mut Shell, hovered: &bool, _, cx| {
                                 this.sidebar_hovered = *hovered;
                                 cx.notify();
