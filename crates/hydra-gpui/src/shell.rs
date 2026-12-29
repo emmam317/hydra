@@ -4,11 +4,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, NavigationDirection,
-    ParentElement, Render, StyleRefinement, Styled, Window, canvas, div, px,
+    ParentElement, Render, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
+    div, px,
 };
 use hydra_core::library::Presentation;
 use hydra_media::images::Loader;
@@ -83,7 +85,20 @@ pub struct Shell {
     /// Middle-click autoscroll while active.
     autoscroll: Option<crate::autoscroll::Autoscroll>,
     sidebar_width: f32,
+    /// The auto-hiding sidebar: 0 hidden at the left edge, 1 fully out.
+    sidebar_slide: theme::Tween,
+    /// The pointer is over the sidebar, or over the strip that reveals it.
+    sidebar_hovered: bool,
+    /// When the sidebar starts to slide away, once nothing holds it open.
+    sidebar_hide_at: Option<Instant>,
 }
+
+/// The strip along the window's left edge that reveals the sidebar, px.
+const SIDEBAR_REVEAL_WIDTH: f32 = 10.0;
+const SIDEBAR_SLIDE_MS: f32 = 180.0;
+/// The pause before it hides, so a pointer that slips off for a moment
+/// doesn't close it.
+const SIDEBAR_HIDE_DELAY: Duration = Duration::from_millis(350);
 
 /// The path the window opens on: `--game`, `--path`, else the Library with
 /// `launchToLibraryPage` on, Home with it off.
@@ -447,6 +462,28 @@ pub fn send(event: NavEvent, cx: &mut gpui::App) {
 }
 
 impl Shell {
+    /// Moves the auto-hiding sidebar on and returns how far out it is, 0 to 1.
+    fn slide_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> f32 {
+        let now = Instant::now();
+        if self.sidebar_hovered || self.sidebar.read(cx).holds_open(window, cx) {
+            self.sidebar_hide_at = None;
+            self.sidebar_slide.set(1.0, now);
+        } else if self.sidebar_slide.target() > 0.0 {
+            let hide_at = *self
+                .sidebar_hide_at
+                .get_or_insert_with(|| now + SIDEBAR_HIDE_DELAY);
+            if now >= hide_at {
+                self.sidebar_hide_at = None;
+                self.sidebar_slide.set(0.0, now);
+            }
+        }
+        if self.sidebar_hide_at.is_some() || self.sidebar_slide.running(now) {
+            window.request_animation_frame();
+            animating();
+        }
+        self.sidebar_slide.value(now)
+    }
+
     /// The sidebar's width under a theme's `.sidebar` width limits.
     fn themed_sidebar_width(&self) -> f32 {
         crate::custom_theme::apply::themed_width(
@@ -577,6 +614,9 @@ impl Shell {
             index: 0,
             autoscroll: None,
             sidebar_width,
+            sidebar_slide: theme::Tween::new(0.0, SIDEBAR_SLIDE_MS, theme::ease),
+            sidebar_hovered: false,
+            sidebar_hide_at: None,
         };
         shell.show(window, cx);
         // the own profile and the leaderboards load ahead: once the first
@@ -1345,8 +1385,10 @@ impl Render for Shell {
                 .child(screen);
         }
         crate::services::error_screen::arm();
-        CONTAINER_WIDTH
-            .with(|w| w.set(f32::from(window.viewport_size().width) - self.themed_sidebar_width()));
+        // the sidebar floats over the page, which has the window's full width
+        CONTAINER_WIDTH.with(|w| w.set(f32::from(window.viewport_size().width)));
+        let sidebar_width = self.themed_sidebar_width();
+        let sidebar_out = self.slide_sidebar(window, cx);
         let route = self.location().route();
         // the game page sets its own title (it knows the game's name)
         if route != RouteName::Game {
@@ -1474,21 +1516,11 @@ impl Render for Shell {
             )
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .w(px(self.themed_sidebar_width()))
-                            .h_full()
-                            .flex_none()
-                            .child(
-                                self.sidebar
-                                    .clone()
-                                    .cached(StyleRefinement::default().size_full()),
-                            ),
-                    )
                     // article.container > section.container__content: a
                     // custom theme's backgrounds behind the page
                     .child(
@@ -1553,6 +1585,40 @@ impl Render for Shell {
                                     d,
                                     crate::custom_theme::slot::CONTAINER,
                                     "theme-anim-container",
+                                )
+                            }),
+                    )
+                    // the auto-hiding sidebar, over the page: hidden, only a
+                    // strip at the window's edge is left to catch the pointer
+                    .child(
+                        div()
+                            .id("sidebar-reveal")
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px((sidebar_width * sidebar_out).max(SIDEBAR_REVEAL_WIDTH)))
+                            .overflow_hidden()
+                            .occlude()
+                            .on_hover(cx.listener(|this: &mut Shell, hovered: &bool, _, cx| {
+                                this.sidebar_hovered = *hovered;
+                                cx.notify();
+                            }))
+                            .when(sidebar_out > 0.0, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(px(-sidebar_width * (1.0 - sidebar_out)))
+                                        .w(px(sidebar_width))
+                                        // solid under a theme's see-through panel
+                                        .bg(theme::hex(theme::DARK_BACKGROUND))
+                                        .child(
+                                            self.sidebar
+                                                .clone()
+                                                .cached(StyleRefinement::default().size_full()),
+                                        ),
                                 )
                             }),
                     ),

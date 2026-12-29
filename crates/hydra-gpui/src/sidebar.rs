@@ -279,6 +279,15 @@ impl Sidebar {
         }
     }
 
+    /// Whether the auto-hiding sidebar stays out without the pointer: a menu
+    /// is open, the filter has the keyboard, or the edge is dragging.
+    pub fn holds_open(&self, window: &Window, cx: &App) -> bool {
+        self.menu_open
+            || self.filter_menu.is_some()
+            || self.resizing
+            || gpui::Focusable::focus_handle(self.filter.read(cx), cx).is_focused(window)
+    }
+
     pub fn width(&self) -> f32 {
         self.filters.width
     }
